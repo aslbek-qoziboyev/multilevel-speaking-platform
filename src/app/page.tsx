@@ -2,10 +2,10 @@
 
 import { useState } from "react";
 import { EXAM_SETS } from "@/data/examSets";
-import { ExamPartKey } from "@/types/exam";
+import { ExamPartKey, ExamSet } from "@/types/exam";
 import { ExamSimulator } from "@/components/ExamSimulator";
 import { VocabularyModal } from "@/components/VocabularyModal";
-import { BookOpen, GraduationCap, Settings2 } from "lucide-react";
+import { BookOpen, GraduationCap, Loader2, Settings2, Sparkles } from "lucide-react";
 
 const PARTS: { key: ExamPartKey; label: string; desc: string }[] = [
   { key: "part1_1", label: "Part 1.1", desc: "3 Questions · 30s each" },
@@ -15,12 +15,40 @@ const PARTS: { key: ExamPartKey; label: string; desc: string }[] = [
 ];
 
 export default function HomePage() {
+  const [examSets, setExamSets] = useState<ExamSet[]>(EXAM_SETS);
   const [selectedSetId, setSelectedSetId] = useState(EXAM_SETS[0].id);
   const [activePart, setActivePart] = useState<ExamPartKey>("part1_1");
   const [practicePrepMode, setPracticePrepMode] = useState(true);
   const [vocabOpen, setVocabOpen] = useState(false);
+  const [topicInput, setTopicInput] = useState("");
+  const [generating, setGenerating] = useState(false);
+  const [genError, setGenError] = useState<string | null>(null);
 
-  const currentSet = EXAM_SETS.find((s) => s.id === selectedSetId) ?? EXAM_SETS[0];
+  const currentSet = examSets.find((s) => s.id === selectedSetId) ?? examSets[0];
+
+  const handleGenerate = async () => {
+    setGenerating(true);
+    setGenError(null);
+    try {
+      const res = await fetch("/api/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ topic: topicInput })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to generate exam");
+      }
+      setExamSets((prev) => [data, ...prev]);
+      setSelectedSetId(data.id);
+      setActivePart("part1_1");
+      setTopicInput("");
+    } catch (err) {
+      setGenError(err instanceof Error ? err.message : "Error generating exam");
+    } finally {
+      setGenerating(false);
+    }
+  };
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -70,9 +98,47 @@ export default function HomePage() {
       </header>
 
       <main className="mx-auto max-w-5xl px-4 py-6">
+        {/* AI Exam Generator Bar */}
+        <div className="mb-6 rounded-2xl border border-blue-200 bg-gradient-to-r from-blue-50 to-indigo-50 p-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            <div className="flex-1">
+              <label className="mb-1 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-blue-800">
+                <Sparkles className="h-3.5 w-3.5" />
+                Generate New Exam with Gemini AI
+              </label>
+              <input
+                type="text"
+                value={topicInput}
+                onChange={(e) => setTopicInput(e.target.value)}
+                placeholder="Optional topic (e.g., Technology, Environment, Sports, Online Shopping)..."
+                className="w-full rounded-xl border border-blue-200 bg-white px-3.5 py-2 text-sm text-slate-800 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
+              />
+            </div>
+            <button
+              type="button"
+              disabled={generating}
+              onClick={handleGenerate}
+              className="inline-flex items-center justify-center gap-2 self-end rounded-xl bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-blue-800 disabled:opacity-60"
+            >
+              {generating ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Generating...
+                </>
+              ) : (
+                <>
+                  <Sparkles className="h-4 w-4" />
+                  Generate Exam
+                </>
+              )}
+            </button>
+          </div>
+          {genError && <p className="mt-2 text-xs font-medium text-rose-600">{genError}</p>}
+        </div>
+
         {/* Exam Set Selector */}
         <div className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-2">
-          {EXAM_SETS.map((set) => (
+          {examSets.map((set) => (
             <button
               key={set.id}
               type="button"
