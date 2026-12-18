@@ -35,6 +35,7 @@ export function ExamSimulator({
   const [isRecording, setIsRecording] = useState(false);
   const [recordings, setRecordings] = useState<Record<string, string>>({});
   const [autoRunning, setAutoRunning] = useState(false);
+  const [notes, setNotes] = useState<Record<string, string>>({});
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
@@ -512,6 +513,37 @@ export function ExamSimulator({
           />
         </div>
       )}
+
+      {/* Notes Area */}
+      <div className="mt-6 rounded-xl border border-slate-200 bg-slate-50 p-4">
+        <div className="mb-2 flex items-center justify-between">
+          <label
+            htmlFor="exam-notes"
+            className="text-xs font-bold uppercase tracking-wider text-slate-600"
+          >
+            Notes / Eslatmalar
+          </label>
+          {notes[currentKey] && (
+            <button
+              type="button"
+              onClick={() => setNotes((prev) => ({ ...prev, [currentKey]: "" }))}
+              className="text-xs font-medium text-slate-500 hover:text-slate-700"
+            >
+              Clear
+            </button>
+          )}
+        </div>
+        <textarea
+          id="exam-notes"
+          rows={3}
+          value={notes[currentKey] ?? ""}
+          onChange={(e) =>
+            setNotes((prev) => ({ ...prev, [currentKey]: e.target.value }))
+          }
+          placeholder="Write quick bullet points or ideas while preparing..."
+          className="w-full rounded-lg border border-slate-200 bg-white p-3 text-sm text-slate-800 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
+        />
+      </div>
     </div>
   );
 }
