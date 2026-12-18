@@ -34,36 +34,48 @@ export function ExamSimulator({
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [isRecording, setIsRecording] = useState(false);
   const [recordings, setRecordings] = useState<Record<string, string>>({});
+  const [autoRunning, setAutoRunning] = useState(false);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
 
-  // Reset state when part or examSet changes
+  // Reset questionIndex when examSet changes
   useEffect(() => {
     setQuestionIndex(0);
     setPhase("idle");
     setSecondsLeft(0);
+    setAutoRunning(false);
     stopRecording();
-  }, [activePart, examSet.id]);
+  }, [examSet.id]);
+
+  // When user manually switches part while idle, reset questionIndex
+  useEffect(() => {
+    if (!autoRunning) {
+      setQuestionIndex(0);
+      setPhase("idle");
+      setSecondsLeft(0);
+      stopRecording();
+    }
+  }, [activePart]);
 
   const currentKey = `${examSet.id}-${activePart}-${questionIndex}`;
 
-  const getTimings = () => {
-    if (activePart === "part1_1") {
-      const q = examSet.part1_1[questionIndex];
+  const getTimings = (part: ExamPartKey = activePart, qIdx: number = questionIndex) => {
+    if (part === "part1_1") {
+      const q = examSet.part1_1[qIdx];
       return {
         prep: practicePrepMode ? q.prepSeconds : 0,
         speak: q.speakSeconds
       };
     }
-    if (activePart === "part1_2") {
-      const q = examSet.part1_2.questions[questionIndex];
+    if (part === "part1_2") {
+      const q = examSet.part1_2.questions[qIdx];
       return {
         prep: practicePrepMode ? q.prepSeconds : 0,
         speak: q.speakSeconds
       };
     }
-    if (activePart === "part2") {
+    if (part === "part2") {
       return {
         prep: examSet.part2.prepSeconds,
         speak: examSet.part2.speakSeconds
@@ -92,7 +104,7 @@ export function ExamSimulator({
     }
   };
 
-  const startRecording = async () => {
+  const startRecording = async (recordKey: string) => {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const recorder = new MediaRecorder(stream);
@@ -103,7 +115,7 @@ export function ExamSimulator({
       recorder.onstop = () => {
         const blob = new Blob(chunksRef.current, { type: "audio/webm" });
         const url = URL.createObjectURL(blob);
-        setRecordings((prev) => ({ ...prev, [currentKey]: url }));
+        setRecordings((prev) => ({ ...prev, [recordKey]: url }));
         stream.getTracks().forEach((t) => t.stop());
       };
       recorder.start();
@@ -121,6 +133,58 @@ export function ExamSimulator({
     setIsRecording(false);
   };
 
+  const advanceToNextStep = () => {
+    let nextPart: ExamPartKey | null = activePart;
+    let nextQIdx = questionIndex;
+
+    if (activePart === "part1_1") {
+      if (questionIndex < examSet.part1_1.length - 1) {
+        nextQIdx = questionIndex + 1;
+      } else {
+        nextPart = "part1_2";
+        nextQIdx = 0;
+      }
+    } else if (activePart === "part1_2") {
+      if (questionIndex < examSet.part1_2.questions.length - 1) {
+        nextQIdx = questionIndex + 1;
+      } else {
+        nextPart = "part2";
+        nextQIdx = 0;
+      }
+    } else if (activePart === "part2") {
+      nextPart = "part3";
+      nextQIdx = 0;
+    } else {
+      nextPart = null; // Exam complete
+    }
+
+    if (!nextPart) {
+      playBeep(523, 0.45);
+      setAutoRunning(false);
+      setPhase("finished");
+      return;
+    }
+
+    if (nextPart !== activePart) {
+      onPartChange(nextPart);
+    }
+    setQuestionIndex(nextQIdx);
+
+    const { prep, speak } = getTimings(nextPart, nextQIdx);
+    const nextKey = `${examSet.id}-${nextPart}-${nextQIdx}`;
+
+    if (prep > 0) {
+      playBeep(660, 0.15);
+      setPhase("preparing");
+      setSecondsLeft(prep);
+    } else {
+      playBeep(1046, 0.25);
+      setPhase("speaking");
+      setSecondsLeft(speak);
+      startRecording(nextKey);
+    }
+  };
+
   useEffect(() => {
     if (phase !== "preparing" && phase !== "speaking") return;
 
@@ -131,12 +195,16 @@ export function ExamSimulator({
             const { speak } = getTimings();
             playBeep(1046, 0.25);
             setPhase("speaking");
-            startRecording();
+            startRecording(currentKey);
             return speak;
           } else {
-            playBeep(523, 0.35);
-            setPhase("finished");
             stopRecording();
+            if (autoRunning) {
+              setTimeout(() => advanceToNextStep(), 300);
+            } else {
+              playBeep(523, 0.35);
+              setPhase("finished");
+            }
             return 0;
           }
         }
@@ -145,9 +213,10 @@ export function ExamSimulator({
     }, 1000);
 
     return () => clearInterval(timer);
-  }, [phase, activePart, questionIndex, practicePrepMode]);
+  }, [phase, activePart, questionIndex, practicePrepMode, autoRunning]);
 
-  const handleStart = () => {
+  const handleStartExam = () => {
+    setAutoRunning(true);
     const { prep, speak } = getTimings();
     if (prep > 0) {
       playBeep(660, 0.15);
@@ -157,11 +226,12 @@ export function ExamSimulator({
       playBeep(1046, 0.25);
       setPhase("speaking");
       setSecondsLeft(speak);
-      startRecording();
+      startRecording(currentKey);
     }
   };
 
   const handleReset = () => {
+    setAutoRunning(false);
     stopRecording();
     setPhase("idle");
     setSecondsLeft(0);
@@ -177,7 +247,7 @@ export function ExamSimulator({
 
   return (
     <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-      {/* Header & Timer Bar */}
+      {/* Header & Single Start Timer Bar */}
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-4">
         <div>
           <span className="inline-block rounded-md bg-blue-700 px-2.5 py-1 text-xs font-bold uppercase tracking-wide text-white">
@@ -189,6 +259,9 @@ export function ExamSimulator({
           <p className="mt-1.5 text-xs text-slate-500">
             Preparation: <strong className="text-slate-700">{prep}s</strong> · Speaking:{" "}
             <strong className="text-slate-700">{speak}s</strong>
+            {autoRunning && (
+              <span className="ml-2 font-semibold text-blue-700">· Auto-Exam Active</span>
+            )}
           </p>
         </div>
 
@@ -212,18 +285,18 @@ export function ExamSimulator({
               {phase === "idle" && "Ready"}
               {phase === "preparing" && "Prepare"}
               {phase === "speaking" && "Speak"}
-              {phase === "finished" && "Done"}
+              {phase === "finished" && "Exam Done"}
             </span>
           </div>
 
           {phase === "idle" || phase === "finished" ? (
             <button
               type="button"
-              onClick={handleStart}
-              className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-blue-800"
+              onClick={handleStartExam}
+              className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-blue-800"
             >
               <Play className="h-4 w-4" />
-              {phase === "finished" ? "Retry" : "Start Timer"}
+              {phase === "finished" ? "Restart Exam" : "Start Timer"}
             </button>
           ) : (
             <button
@@ -275,30 +348,26 @@ export function ExamSimulator({
               Question {questionIndex + 1} of {examSet.part1_1.length} · Topic:{" "}
               {examSet.part1_1[questionIndex].topic}
             </span>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                disabled={questionIndex === 0}
-                onClick={() => {
-                  handleReset();
-                  setQuestionIndex((i) => i - 1);
-                }}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 disabled:opacity-40"
-              >
-                <ChevronLeft className="h-3.5 w-3.5" /> Prev
-              </button>
-              <button
-                type="button"
-                disabled={questionIndex === examSet.part1_1.length - 1}
-                onClick={() => {
-                  handleReset();
-                  setQuestionIndex((i) => i + 1);
-                }}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 disabled:opacity-40"
-              >
-                Next <ChevronRight className="h-3.5 w-3.5" />
-              </button>
-            </div>
+            {!autoRunning && (
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={questionIndex === 0}
+                  onClick={() => setQuestionIndex((i) => i - 1)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 disabled:opacity-40"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" /> Prev
+                </button>
+                <button
+                  type="button"
+                  disabled={questionIndex === examSet.part1_1.length - 1}
+                  onClick={() => setQuestionIndex((i) => i + 1)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 disabled:opacity-40"
+                >
+                  Next <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
           </div>
 
           <h3 className="text-xl font-bold text-slate-900">
@@ -320,30 +389,26 @@ export function ExamSimulator({
               Topic: {examSet.part1_2.topic} · Question {questionIndex + 1} of{" "}
               {examSet.part1_2.questions.length}
             </span>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                disabled={questionIndex === 0}
-                onClick={() => {
-                  handleReset();
-                  setQuestionIndex((i) => i - 1);
-                }}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 disabled:opacity-40"
-              >
-                <ChevronLeft className="h-3.5 w-3.5" /> Prev
-              </button>
-              <button
-                type="button"
-                disabled={questionIndex === examSet.part1_2.questions.length - 1}
-                onClick={() => {
-                  handleReset();
-                  setQuestionIndex((i) => i + 1);
-                }}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 disabled:opacity-40"
-              >
-                Next <ChevronRight className="h-3.5 w-3.5" />
-              </button>
-            </div>
+            {!autoRunning && (
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={questionIndex === 0}
+                  onClick={() => setQuestionIndex((i) => i - 1)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 disabled:opacity-40"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" /> Prev
+                </button>
+                <button
+                  type="button"
+                  disabled={questionIndex === examSet.part1_2.questions.length - 1}
+                  onClick={() => setQuestionIndex((i) => i + 1)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 disabled:opacity-40"
+                >
+                  Next <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -447,30 +512,6 @@ export function ExamSimulator({
           />
         </div>
       )}
-
-      {/* Bottom Part Navigation */}
-      <div className="mt-6 flex items-center justify-between border-t border-slate-100 pt-4 text-xs text-slate-500">
-        <span>Multi-Level Speaking Simulator</span>
-        <div className="flex gap-2">
-          {(["part1_1", "part1_2", "part2", "part3"] as ExamPartKey[]).map((p) => (
-            <button
-              key={p}
-              type="button"
-              onClick={() => onPartChange(p)}
-              className={`rounded-lg px-3 py-1.5 font-semibold transition ${
-                activePart === p
-                  ? "bg-blue-700 text-white"
-                  : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-              }`}
-            >
-              {p === "part1_1" && "1.1"}
-              {p === "part1_2" && "1.2"}
-              {p === "part2" && "2"}
-              {p === "part3" && "3"}
-            </button>
-          ))}
-        </div>
-      </div>
     </div>
   );
 }
