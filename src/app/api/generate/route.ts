@@ -126,24 +126,39 @@ Follow this exact TypeScript structure:
 }`;
 
   try {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${apiKey}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: {
-            responseMimeType: "application/json",
-            temperature: 0.8
-          }
-        })
-      }
-    );
+    const models = ["gemini-3.8-flash", "gemini-3.8-flash-lite", "gemini-3.5-flash"];
+    let res: Response | null = null;
+    let lastErr = "";
 
-    if (!res.ok) {
-      const errText = await res.text();
-      return NextResponse.json({ error: `Gemini API error: ${errText}` }, { status: res.status });
+    for (const model of models) {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: prompt }] }],
+              generationConfig: {
+                responseMimeType: "application/json",
+                temperature: 0.8
+              }
+            })
+          }
+        );
+        if (res.ok) break;
+        lastErr = await res.text();
+        if (res.status !== 503 && res.status !== 429) break;
+        await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+      }
+      if (res?.ok) break;
+    }
+
+    if (!res || !res.ok) {
+      return NextResponse.json(
+        { error: `Gemini API error: ${lastErr}` },
+        { status: res?.status || 503 }
+      );
     }
 
     const data = await res.json();
