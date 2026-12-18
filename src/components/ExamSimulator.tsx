@@ -4,7 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import { ExamPartKey, ExamSet } from "@/types/exam";
 import { SampleAnswerBox } from "./SampleAnswerBox";
 import {
+  Award,
   ChevronLeft,
+  Loader2,
   ChevronRight,
   Clock,
   Mic,
@@ -23,6 +25,19 @@ interface ExamSimulatorProps {
 
 type TimerPhase = "idle" | "preparing" | "speaking" | "finished";
 
+interface EvaluationResult {
+  score: number;
+  cefrLevel: "Below B1" | "B1" | "B2" | "C1";
+  transcript: string;
+  criteria: {
+    lexical: { score: number; comment: string };
+    grammar: { score: number; comment: string };
+    fluency: { score: number; comment: string };
+    taskFulfilment: { score: number; comment: string };
+  };
+  feedback: string;
+}
+
 export function ExamSimulator({
   examSet,
   activePart,
@@ -36,6 +51,10 @@ export function ExamSimulator({
   const [recordings, setRecordings] = useState<Record<string, string>>({});
   const [autoRunning, setAutoRunning] = useState(false);
   const [notes, setNotes] = useState<Record<string, string>>({});
+  const [recordingBlobs, setRecordingBlobs] = useState<Record<string, Blob>>({});
+  const [evaluations, setEvaluations] = useState<Record<string, EvaluationResult>>({});
+  const [evaluating, setEvaluating] = useState(false);
+  const [evalError, setEvalError] = useState<string | null>(null);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
@@ -117,6 +136,7 @@ export function ExamSimulator({
         const blob = new Blob(chunksRef.current, { type: "audio/webm" });
         const url = URL.createObjectURL(blob);
         setRecordings((prev) => ({ ...prev, [recordKey]: url }));
+        setRecordingBlobs((prev) => ({ ...prev, [recordKey]: blob }));
         stream.getTracks().forEach((t) => t.stop());
       };
       recorder.start();
@@ -238,6 +258,38 @@ export function ExamSimulator({
     setSecondsLeft(0);
   };
 
+  const getCurrentQuestionText = () => {
+    if (activePart === "part1_1") return examSet.part1_1[questionIndex].question;
+    if (activePart === "part1_2") return examSet.part1_2.questions[questionIndex].question;
+    if (activePart === "part2") return examSet.part2.prompt;
+    return examSet.part3.statement;
+  };
+
+  const handleEvaluate = async () => {
+    const blob = recordingBlobs[currentKey];
+    if (!blob) return;
+    setEvaluating(true);
+    setEvalError(null);
+    try {
+      const formData = new FormData();
+      formData.append("audio", blob, "recording.webm");
+      formData.append("part", activePart.toUpperCase());
+      formData.append("question", getCurrentQuestionText());
+
+      const res = await fetch("/api/evaluate", {
+        method: "POST",
+        body: formData
+      });
+      const result = await res.json();
+      if (!res.ok) throw new Error(result.error || "Evaluation failed");
+      setEvaluations((prev) => ({ ...prev, [currentKey]: result }));
+    } catch (err) {
+      setEvalError(err instanceof Error ? err.message : "Evaluation failed");
+    } finally {
+      setEvaluating(false);
+    }
+  };
+
   const formatTime = (sec: number) => {
     const m = Math.floor(sec / 60);
     const s = sec % 60;
@@ -335,12 +387,73 @@ export function ExamSimulator({
           </span>
         </div>
         {recordings[currentKey] && (
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Volume2 className="h-4 w-4 text-blue-600" />
             <audio controls src={recordings[currentKey]} className="h-8" />
+            <button
+              type="button"
+              disabled={evaluating}
+              onClick={handleEvaluate}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
+            >
+              {evaluating ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Award className="h-3.5 w-3.5" />
+              )}
+              {evaluating ? "Checking..." : "Check My Level"}
+            </button>
           </div>
         )}
       </div>
+
+      {evalError && (
+        <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-xs text-rose-700">
+          {evalError}
+        </div>
+      )}
+
+      {evaluations[currentKey] && (
+        <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50/60 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Award className="h-5 w-5 text-emerald-700" />
+              <span className="text-sm font-bold text-slate-900">
+                UzBMB Multi-Level Result:
+              </span>
+              <span className="rounded-lg bg-emerald-700 px-2.5 py-0.5 text-xs font-bold text-white">
+                {evaluations[currentKey].cefrLevel}
+              </span>
+            </div>
+            <span className="text-sm font-bold text-emerald-800">
+              {evaluations[currentKey].score} / 75
+            </span>
+          </div>
+
+          <div className="mt-3 grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
+            <div className="rounded-lg bg-white p-2.5 border border-emerald-100">
+              <strong>Lexical ({evaluations[currentKey].criteria.lexical.score}/75):</strong>{" "}
+              {evaluations[currentKey].criteria.lexical.comment}
+            </div>
+            <div className="rounded-lg bg-white p-2.5 border border-emerald-100">
+              <strong>Grammar ({evaluations[currentKey].criteria.grammar.score}/75):</strong>{" "}
+              {evaluations[currentKey].criteria.grammar.comment}
+            </div>
+            <div className="rounded-lg bg-white p-2.5 border border-emerald-100">
+              <strong>Fluency ({evaluations[currentKey].criteria.fluency.score}/75):</strong>{" "}
+              {evaluations[currentKey].criteria.fluency.comment}
+            </div>
+            <div className="rounded-lg bg-white p-2.5 border border-emerald-100">
+              <strong>Task ({evaluations[currentKey].criteria.taskFulfilment.score}/75):</strong>{" "}
+              {evaluations[currentKey].criteria.taskFulfilment.comment}
+            </div>
+          </div>
+
+          <p className="mt-3 text-xs text-slate-700">
+            <strong>Feedback:</strong> {evaluations[currentKey].feedback}
+          </p>
+        </div>
+      )}
 
       {/* PART 1.1 */}
       {activePart === "part1_1" && (
