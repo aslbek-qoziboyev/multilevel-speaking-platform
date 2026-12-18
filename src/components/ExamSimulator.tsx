@@ -247,7 +247,8 @@ export function ExamSimulator({
   const { prep, speak } = getTimings();
 
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+    <div className="grid grid-cols-1 gap-6 lg:grid-cols-3 lg:items-start">
+      <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm lg:col-span-2">
       {/* Header & Single Start Timer Bar */}
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-4">
         <div>
@@ -514,12 +515,14 @@ export function ExamSimulator({
         </div>
       )}
 
-      {/* Notes Area */}
-      <div className="mt-6 rounded-xl border border-slate-200 bg-slate-50 p-4">
-        <div className="mb-2 flex items-center justify-between">
+      </div>
+
+      {/* Right-Side Notes Panel */}
+      <aside className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:sticky lg:top-6">
+        <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-3">
           <label
             htmlFor="exam-notes"
-            className="text-xs font-bold uppercase tracking-wider text-slate-600"
+            className="text-xs font-bold uppercase tracking-wider text-slate-700"
           >
             Notes / Eslatmalar
           </label>
@@ -535,15 +538,15 @@ export function ExamSimulator({
         </div>
         <textarea
           id="exam-notes"
-          rows={3}
+          rows={14}
           value={notes[currentKey] ?? ""}
           onChange={(e) =>
             setNotes((prev) => ({ ...prev, [currentKey]: e.target.value }))
           }
           placeholder="Write quick bullet points or ideas while preparing..."
-          className="w-full rounded-lg border border-slate-200 bg-white p-3 text-sm text-slate-800 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
+          className="w-full resize-y rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-800 placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:outline-none"
         />
-      </div>
+      </aside>
     </div>
   );
 }
